@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Rust Video Trimmer
+Exec=rust-video-trimmer %F
+Icon=rust-video-trimmer
+Categories=AudioVideo;Video;

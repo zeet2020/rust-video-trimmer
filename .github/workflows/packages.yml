@@ -1,0 +1,73 @@
+name: Packages
+
+on:
+  push:
+    branches: [master, main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deb:
+    # The older Ubuntu, because the package doesn't install on versions before the one it was built on.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libmpv-dev libxkbcommon-x11-dev ffmpeg
+      - run: cargo test --release --locked
+      - run: command -v cargo-deb || cargo install cargo-deb --version 3.8.0 --locked
+      - run: cargo deb --locked
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deb
+          path: target/debian/*.deb
+          if-no-files-found: error
+
+  appimage:
+    # It brings its own libraries, so this one is newer.
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libmpv-dev libxkbcommon-x11-dev ffmpeg squashfs-tools
+      - run: cargo test --release --locked
+      - run: packaging/appimage.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: appimage
+          path: target/*.AppImage
+          if-no-files-found: error
+
+  windows:
+    # Not on Linux: the shaders are compiled with a Windows program.
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: packaging/windows.sh
+      - name: Test with the packaged libmpv and ffmpeg
+        run: PATH="$PWD/target/windows/app:$PATH" cargo test --release --locked
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: target/windows/*-setup.exe
+          if-no-files-found: error
+      - name: Install it and see that it keeps running
+        shell: pwsh
+        run: |
+          Start-Process (Get-Item target/windows/*-setup.exe) -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
+          $app = Start-Process "$env:LOCALAPPDATA/Programs/Rust Video Trimmer/rust-video-trimmer.exe" -PassThru
+          Start-Sleep 10
+          if ($app.HasExited) { throw "It stopped with code $($app.ExitCode)" }
+          Stop-Process $app

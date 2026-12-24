@@ -1,0 +1,31 @@
+[package]
+name = "rust_video_trimmer"
+version = "0.1.0"
+edition = "2024"
+description = "Cut and join videos without re-encoding"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/zeet2020/rust-video-trimmer"
+publish = false
+
+[dependencies]
+futures = "0.3"
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["x11", "wayland"] }
+image = { version = "0.25", default-features = false }
+libc = "0.2"
+libmpv2-sys = "4.0.1"
+same-file = "1"
+
+[package.metadata.deb]
+name = "rust-video-trimmer"
+maintainer = "zeet2020 <zeet2020@users.noreply.github.com>"
+section = "video"
+revision = ""
+depends = "$auto, ffmpeg"
+# Shows the file dialogs.
+recommends = "xdg-desktop-portal"
+assets = [
+    ["target/release/rust_video_trimmer", "usr/bin/rust-video-trimmer", "755"],
+    ["packaging/rust-video-trimmer.desktop", "usr/share/applications/", "644"],
+    ["packaging/rust-video-trimmer.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+]
