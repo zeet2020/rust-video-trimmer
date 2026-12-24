@@ -92,6 +92,9 @@ pub fn info(path: &Path) -> Result<Info, String> {
 fn parse_info(text: &str) -> Option<Info> {
     let (mut video, mut sound, mut subtitles) = (Vec::new(), Vec::new(), Vec::new());
     let mut info = Info::default();
+    // Most versions of ffprobe (6.1 and 8.0, for example) list the tracks of MPEG-TS files twice:
+    // first in their programs.
+    let text = text.rsplit("[/PROGRAM]").next().unwrap_or(text);
     for section in text.split("[STREAM]") {
         let get = |key: &str| {
             section
@@ -482,6 +485,17 @@ mod tests {
     }
 
     #[test]
+    fn counts_tracks_in_programs_once() {
+        let tracks = "[STREAM]\ncodec_name=h264\ncodec_type=video\n[/STREAM]\n\
+                      [STREAM]\ncodec_name=aac\ncodec_type=audio\n[/STREAM]\n";
+        let end = "[FORMAT]\nduration=8.0\n[/FORMAT]\n";
+        let new = parse_info(&format!("{tracks}{end}")).unwrap();
+        let old = format!("[PROGRAM]\n{tracks}[/PROGRAM]\n{tracks}{end}");
+        assert_eq!(new.tracks.len(), 2);
+        assert_eq!(parse_info(&old), Some(new));
+    }
+
+    #[test]
     fn reports_files_without_keyframes() {
         assert!(keyframes(Path::new("/nonexistent.mp4"), |_| true).is_err());
     }
@@ -644,20 +658,9 @@ mod tests {
             "{name}: {} pictures",
             after.len()
         );
-        let streams = sh(
-            "ffprobe",
-            &[
-                "-v",
-                "error",
-                "-show_entries",
-                "stream=codec_type",
-                "-of",
-                "csv=p=0",
-                target.to_str().unwrap(),
-            ],
-        );
+        let tracks = info(&target).unwrap().tracks;
         assert_eq!(
-            streams.matches("audio").count(),
+            tracks.iter().filter(|t| t.starts_with("aac")).count(),
             2,
             "{name}: keeps both sound tracks"
         );
@@ -769,11 +772,12 @@ mod tests {
     fn joins_h264_files() {
         assert_eq!(join("a.mp4", H264, H264_OTHER, 25), None);
     }
-    /// Cameras write the ending in capitals.
+    /// Cameras write the ending in capitals. The names must differ from those of other tests in more
+    /// than that, or Windows uses the same folder for both.
     #[test]
     fn joins_files_with_uppercase_endings() {
-        assert_eq!(join("A.MP4", H264, H264_OTHER, 25), None);
-        assert_eq!(join("A.MOV", H264, H264_OTHER, 25), None);
+        assert_eq!(join("upper.MP4", H264, H264_OTHER, 25), None);
+        assert_eq!(join("upper.MOV", H264, H264_OTHER, 25), None);
     }
     #[test]
     fn joins_h264_mkv_files() {
@@ -897,7 +901,7 @@ mod tests {
     }
     #[test]
     fn converts_uppercase_endings() {
-        change_container("A.MP4", H264, "mov_text");
+        change_container("upper.MP4", H264, "mov_text");
     }
     #[test]
     fn converts_mkv() {
