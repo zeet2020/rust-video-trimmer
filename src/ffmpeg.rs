@@ -267,12 +267,16 @@ fn check_converted(before: &Info, output: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether `target` is one of `files`, also when it is a link to it.
+pub fn is_one_of<'a>(target: &Path, files: impl IntoIterator<Item = &'a PathBuf>) -> bool {
+    files
+        .into_iter()
+        .any(|file| is_same_file(file, target).unwrap_or(false))
+}
+
 /// Copies `clips`, one after the other, into the single file `target` without re-encoding.
 pub fn save(clips: &[Clip], target: &Path, job: &Job) -> Result<(), String> {
-    if clips
-        .iter()
-        .any(|clip| is_same_file(&clip.source, target).unwrap_or(false))
-    {
+    if is_one_of(target, clips.iter().map(|clip| &clip.source)) {
         return Err("That is a source file. Choose another name.".into());
     }
     let folder = target.parent().ok_or("no folder to save in")?;
@@ -451,17 +455,29 @@ pub fn suggested_name(source: &Path, suffix: &str, container: &str) -> String {
     )
 }
 
+/// Endings that choose the kind of file. After any other dot the name goes on: "Trip 12.05".
+const ENDINGS: [&str; 20] = [
+    "mp4", "m4v", "mov", "mkv", "webm", "ts", "m2ts", "mts", "avi", "flv", "f4v", "mpg", "mpeg",
+    "vob", "wmv", "asf", "3gp", "3g2", "ogv", "mxf",
+];
+
 /// Gives a typed name without an ending the one of `suggested`. The save dialog only asked about
 /// the name as it was typed, so this never picks a file that is already there.
-pub fn with_ending(mut target: PathBuf, suggested: &str) -> Result<PathBuf, String> {
-    if target.extension().is_none() {
-        target.set_extension(Path::new(suggested).extension().unwrap_or_default());
-        if target.exists() {
-            return Err(format!(
-                "{} already exists. To replace it, save again and type the name with its ending",
-                target.display()
-            ));
-        }
+pub fn with_ending(target: PathBuf, suggested: &str) -> Result<PathBuf, String> {
+    let ending = Path::new(suggested).extension().unwrap_or_default();
+    let typed = target.extension().unwrap_or_default();
+    if typed.eq_ignore_ascii_case(ending) || ENDINGS.iter().any(|e| typed.eq_ignore_ascii_case(e)) {
+        return Ok(target);
+    }
+    let mut name = target.into_os_string();
+    name.push(".");
+    name.push(ending);
+    let target = PathBuf::from(name);
+    if target.exists() {
+        return Err(format!(
+            "{} already exists. To replace it, save again and type the name with its ending",
+            target.display()
+        ));
     }
     Ok(target)
 }
@@ -481,6 +497,35 @@ mod tests {
         assert!(with_ending(typed, "x-cut.mp4").is_err());
         // Here the dialog has asked.
         assert_eq!(with_ending(full.clone(), "x-cut.mkv"), Ok(full));
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn tells_endings_from_dots_in_names() {
+        let named = |typed: &str, suggested| with_ending(typed.into(), suggested).unwrap();
+        let folder = "/nonexistent/";
+        for (typed, suggested, result) in [
+            ("Trip 12.05", "x-cut.mp4", "Trip 12.05.mp4"),
+            ("Mr. Smith", "x-cut.mkv", "Mr. Smith.mkv"),
+            ("film.MKV", "x-cut.mp4", "film.MKV"),
+            // Unusual, but the source has it too.
+            ("film.dav", "x-cut.dav", "film.dav"),
+        ] {
+            let typed = named(&format!("{folder}{typed}"), suggested);
+            assert_eq!(typed, PathBuf::from(format!("{folder}{result}")));
+        }
+    }
+
+    #[test]
+    fn notices_files_in_use() {
+        let folder = std::env::temp_dir().join(format!("lossless-in-use-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let open = ["1.mp4", "2.mp4"].map(|name| folder.join(name));
+        for file in &open {
+            fs::write(file, "").unwrap();
+        }
+        assert!(is_one_of(&folder.join(".").join("2.mp4"), &open));
+        assert!(!is_one_of(&folder.join("new.mp4"), &open));
         fs::remove_dir_all(&folder).unwrap();
     }
 

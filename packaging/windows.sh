@@ -17,7 +17,7 @@ fetch ffmpeg.7z a0c715acca3839bfd203e600a7775b83cfe3ff928a4eceb9ca54f2982365901c
     https://github.com/GyanD/codexffmpeg/releases/download/8.0.1/ffmpeg-8.0.1-essentials_build.7z
 7z x -y -o"$work/mpv" "$work/mpv.zip" > /dev/null
 7z e -y -o"$app" "$work/ffmpeg.7z" ffmpeg-8.0.1-essentials_build/bin/{ffmpeg,ffprobe}.exe > /dev/null
-cp "$work/mpv/libmpv-2.dll" LICENSE "$app/"
+cp "$work/mpv/libmpv-2.dll" LICENSE assets/Barlow-OFL.txt "$app/"
 
 # Microsoft's linker needs its own kind of import library.
 { echo "LIBRARY libmpv-2.dll"; echo EXPORTS; grep -ohE '\bmpv_[a-z0-9_]+\(' "$work"/mpv/include/mpv/*.h | tr -d '(' | sort -u; } > "$work/mpv.def"

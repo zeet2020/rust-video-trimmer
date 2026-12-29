@@ -4,6 +4,7 @@
 mod ffmpeg;
 mod icons;
 mod player;
+mod theme;
 mod timeline;
 
 use std::{
@@ -24,9 +25,10 @@ use gpui::{
     App, Bounds, Context, Corners, Decorations, ExternalPaths, FocusHandle, KeyBinding,
     MouseButton, MouseMoveEvent, PathPromptOptions, Pixels, RenderImage, SharedString,
     TitlebarOptions, Window, WindowBounds, WindowOptions, actions, canvas, div, point, prelude::*,
-    px, rgb, size, svg,
+    px, relative, rgb, size, svg,
 };
 use player::Player;
+use theme::*;
 use timeline::{Edit, Keys};
 
 actions!(
@@ -314,7 +316,7 @@ impl Cutter {
         tip: &'static str,
         by: f64,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> gpui::Stateful<gpui::Div> {
         self.button(icon, tip, cx, |_, _, _| {})
             .on_mouse_down(
                 MouseButton::Left,
@@ -480,45 +482,59 @@ impl Cutter {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap_2();
+            .gap_3();
         let last = self.edit.clips.len() - 1;
         for (i, ffmpeg::Clip { source, part }) in self.edit.clips.iter().enumerate() {
             let name = source.file_name().unwrap_or_default().to_string_lossy();
+            // The same number and colour as on the timeline.
+            let number = div()
+                .flex_none()
+                .min_w_6()
+                .px_1()
+                .text_center()
+                .bg(rgb(FILM))
+                .text_color(rgb(INK))
+                .child(format!("{}", i + 1));
             let text = div()
                 .flex_1()
                 .min_w_0()
-                .child(div().truncate().child(format!("{}. {name}", i + 1)))
-                .child(div().text_xs().text_color(rgb(0x9a9a9a)).child(format!(
+                .child(div().truncate().child(name.into_owned()))
+                .child(div().text_xs().text_color(rgb(QUIET)).child(format!(
                     "{} - {}",
                     clock(part.start),
                     clock(part.end)
                 )));
-            let mut row = div()
-                .id(i)
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_1()
-                .p_2()
-                .rounded_md()
-                .bg(rgb(0x2a2a2a))
-                .child(text);
-            if i > 0 {
-                row = row.child(self.button("up", "Move up", cx, move |this, _, cx| {
+            let small = |button: gpui::Stateful<gpui::Div>| button.size_7().p_0();
+            let up = self.button("up", "Move up", cx, move |this, _, cx| {
+                if i > 0 {
                     this.rearrange(|clips| clips.swap(i, i - 1), cx)
-                }));
-            }
-            if i < last {
-                row = row.child(self.button("down", "Move down", cx, move |this, _, cx| {
+                }
+            });
+            let down = self.button("down", "Move down", cx, move |this, _, cx| {
+                if i < last {
                     this.rearrange(|clips| clips.swap(i, i + 1), cx)
-                }));
-            }
-            list = list.child(row.child(self.button(
-                "cancel",
-                "Remove this clip",
-                cx,
-                move |this, _, cx| this.rearrange(|clips| drop(clips.remove(i)), cx),
-            )));
+                }
+            });
+            let remove = self.button("cancel", "Remove this clip", cx, move |this, _, cx| {
+                this.rearrange(|clips| drop(clips.remove(i)), cx)
+            });
+            list = list.child(
+                div()
+                    .id(i)
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_3()
+                    .child(number)
+                    .child(text)
+                    .child(
+                        keys_group()
+                            .flex_none()
+                            .child(small(up).when(i == 0, dim))
+                            .child(small(down).when(i == last, dim))
+                            .child(small(remove)),
+                    ),
+            );
         }
         self.drop_zone(true, cx)
             .w_80()
@@ -526,10 +542,10 @@ impl Cutter {
             .h_full()
             .flex()
             .flex_col()
-            .gap_2()
-            .p_3()
-            .bg(rgb(0x202020))
-            .child(format!("{} clips", self.edit.clips.len()))
+            .gap_4()
+            .p_4()
+            .bg(rgb(BENCH))
+            .child(format!("{} clips, joined in this order", last + 1))
             .child(list)
     }
 
@@ -542,6 +558,10 @@ impl Cutter {
     ) {
         if self.saving.borrow().is_some() {
             return self.say("Still saving", cx);
+        }
+        // Also those that aren't part of what is saved: the timeline or undo still needs them.
+        if ffmpeg::is_one_of(&target, self.files.keys()) {
+            return self.say("That video is open here. Choose another name.", cx);
         }
         let job = Arc::new(ffmpeg::Job::default());
         let mut ui = self.player.waker();
@@ -624,9 +644,9 @@ impl Cutter {
             .flex()
             .flex_none()
             .items_center()
-            .gap_1()
+            .gap_0p5()
             .p_1()
-            .bg(rgb(0x2a2a2a))
+            .bg(rgb(BENCH))
             .child(
                 div()
                     .flex_1()
@@ -676,8 +696,8 @@ impl Cutter {
             .items_center()
             .justify_center()
             .border_2()
-            .border_color(rgb(0x34d399))
-            .bg(gpui::rgba(0x000000a0))
+            .border_color(rgb(FILM))
+            .bg(gpui::rgba(0x131614d0))
             .text_xl()
             .child(hint);
         div()
@@ -698,25 +718,26 @@ impl Cutter {
             .absolute()
             .bottom_10()
             .left_0()
-            .w_40()
+            .w_full()
             .p_1()
-            .rounded_md()
+            .rounded_sm()
             .border_1()
-            .border_color(rgb(0x606060))
-            .bg(rgb(0x2a2a2a))
+            .border_color(rgb(KEY_OVER))
+            .bg(rgb(WELL))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.container_menu = false;
                 cx.notify();
             }));
         for (i, (_, name)) in CONTAINERS.into_iter().enumerate() {
+            let chosen = i == self.container;
             menu = menu.child(
                 div()
                     .id(name)
                     .px_2()
                     .py_1()
-                    .rounded_md()
-                    .when(i == self.container, |item| item.bg(rgb(0x2f6fd0)))
-                    .hover(|style| style.bg(rgb(0x505050)))
+                    .rounded_sm()
+                    .when(chosen, |item| item.bg(rgb(FILM)).text_color(rgb(INK)))
+                    .when(!chosen, |item| item.hover(|style| style.bg(rgb(KEY))))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.container = i;
@@ -726,27 +747,26 @@ impl Cutter {
                     .child(name),
             );
         }
+        let tip = "Output format, without re-encoding";
+        let key = self.key("container", tip, cx, |this, _, cx| {
+            this.container_menu = true;
+            cx.notify();
+        });
+        let chosen = CONTAINERS[self.container].1;
         div()
             .relative()
             .child(
-                div()
-                    .id("container")
-                    .role(gpui::Role::Button)
-                    .aria_label("Output format")
-                    .h_9()
+                key.w_48()
                     .px_3()
-                    .flex()
-                    .items_center()
-                    .rounded_md()
-                    .bg(rgb(0x3a3a3a))
-                    .hover(|style| style.bg(rgb(0x505050)))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.container_menu = true;
-                        cx.notify();
-                    }))
-                    .tooltip(|_, cx| cx.new(|_| Tip("Output format, without re-encoding")).into())
-                    .child(format!("Output: {}", CONTAINERS[self.container].1)),
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .gap_1p5()
+                            .child(div().text_color(rgb(QUIET)).child("Output"))
+                            .child(chosen),
+                    )
+                    .child(svg().path("up").size_3p5().text_color(rgb(QUIET))),
             )
             .children(self.container_menu.then(|| gpui::deferred(menu)))
     }
@@ -758,19 +778,83 @@ impl Cutter {
         cx: &mut Context<Self>,
         click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> gpui::Stateful<gpui::Div> {
+        // What makes marks and picks has their colour on the timeline.
+        let color = match icon {
+            "set-a" | "set-b" => MARK,
+            "add-clip" | "export" => PICK,
+            _ => TEXT,
+        };
+        self.key(icon, tip, cx, click)
+            .child(svg().path(icon).size_5().text_color(rgb(color)))
+    }
+
+    /// The one thing to do next, which looks like the film it makes.
+    fn main_key(
+        &self,
+        id: &'static str,
+        tip: &'static str,
+        cx: &mut Context<Self>,
+        click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> gpui::Stateful<gpui::Div> {
+        key(id, tip, [FILM, FILM_OVER, QUIET], cx, click).text_color(rgb(INK))
+    }
+
+    fn key(
+        &self,
+        id: &'static str,
+        tip: &'static str,
+        cx: &mut Context<Self>,
+        click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> gpui::Stateful<gpui::Div> {
+        key(id, tip, [KEY, KEY_OVER, KEY_DOWN], cx, click)
+    }
+
+    /// What the window shows before there is a video.
+    fn welcome(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let step = |keys: &[&'static str], text: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .w_12()
+                        .flex()
+                        .justify_end()
+                        .gap_1()
+                        .children(keys.iter().map(|key| key_cap(key))),
+                )
+                .child(text)
+        };
         div()
-            .id(icon)
-            .role(gpui::Role::Button)
-            .aria_label(tip)
-            .p_2()
-            .rounded_md()
-            .bg(rgb(0x3a3a3a))
-            .hover(|style| style.bg(rgb(0x505050)))
-            .active(|style| style.bg(rgb(0x2a2a2a)))
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, window, cx| click(this, window, cx)))
-            .tooltip(move |_, cx| cx.new(|_| Tip(tip)).into())
-            .child(svg().path(icon).size_5().text_color(rgb(0xdddddd)))
+            .absolute()
+            .inset_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_6()
+            .child(div().text_2xl().child("Drop a video here"))
+            .child(
+                self.main_key(
+                    "open-first",
+                    "Open a video (Ctrl+O)",
+                    cx,
+                    |this, window, cx| this.ask_files(false, window, cx),
+                )
+                .px_5()
+                .child("Open a video"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .text_color(rgb(QUIET))
+                    .child(step(&["A", "B"], "mark the start and end of a part"))
+                    .child(step(&["Delete"], "takes it out"))
+                    .child(step(&["Ctrl+S"], "saves the rest, without re-encoding")),
+            )
     }
 
     fn video(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -815,22 +899,78 @@ impl Cutter {
     }
 }
 
-/// The text shown when the mouse rests on a button.
+/// The text shown when the mouse rests on a button, with the shortcut at its end in brackets.
 struct Tip(&'static str);
 
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (text, key) = match self.0.strip_suffix(')').and_then(|t| t.rsplit_once(" (")) {
+            Some((text, key)) => (text, Some(key)),
+            None => (self.0, None),
+        };
         div()
+            .font(theme::font())
+            .flex()
+            .items_center()
+            .gap_2()
             .px_2()
             .py_1()
-            .rounded_md()
+            .rounded_sm()
             .border_1()
-            .border_color(rgb(0x606060))
-            .bg(rgb(0x101010))
-            .text_color(rgb(0xffffff))
+            .border_color(rgb(KEY_OVER))
+            .bg(rgb(WELL))
+            .text_color(rgb(TEXT))
             .text_sm()
-            .child(self.0)
+            .child(text)
+            .children(key.map(key_cap))
     }
+}
+
+/// The name of a key on the keyboard.
+fn key_cap(name: &'static str) -> gpui::Div {
+    div()
+        .px_1p5()
+        .rounded_sm()
+        .bg(rgb(KEY))
+        .text_color(rgb(TEXT))
+        .text_xs()
+        .child(name)
+}
+
+/// A button without anything on it. The colours are for: normal, under the mouse, pressed.
+fn key(
+    id: &'static str,
+    tip: &'static str,
+    [normal, over, down]: [u32; 3],
+    cx: &mut Context<Cutter>,
+    click: impl Fn(&mut Cutter, &mut Window, &mut Context<Cutter>) + 'static,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(tip)
+        .h_9()
+        .px_2()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_sm()
+        .bg(rgb(normal))
+        .hover(move |style| style.bg(rgb(over)))
+        .active(move |style| style.bg(rgb(down)))
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _, window, cx| click(this, window, cx)))
+        .tooltip(move |_, cx| cx.new(|_| Tip(tip)).into())
+}
+
+/// Buttons that belong together.
+fn keys_group() -> gpui::Div {
+    div().flex().gap_0p5()
+}
+
+/// For a button that has nothing to work on. It can still be pressed, and then says why.
+fn dim(button: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+    button.opacity(0.4)
 }
 
 impl Painted {
@@ -858,130 +998,206 @@ impl Render for Cutter {
         let progress =
             (self.saving.borrow().as_ref()).map(|(job, _)| job.permille.load(Relaxed) as f32 / 10.);
 
-        let message: SharedString = if let Some(percent) = progress {
-            format!("Saving {percent:.0}%").into()
-        } else if let Some(e) = state.error {
+        let empty = self.edit.clips.is_empty();
+        let selection = self.edit.selection();
+        let message: SharedString = if let Some(e) = state.error {
             format!("Can't play this file: {e}").into()
-        } else if self.edit.clips.is_empty() && self.message.is_empty() {
-            "Drop a video here or open one (Ctrl+O)".into()
-        } else if self.message.is_empty() && !keys.complete {
-            "Reading keyframes...".into()
-        } else {
+        } else if !self.message.is_empty() {
             self.message.clone().into()
+        } else if !keys.complete {
+            "Reading keyframes...".into()
+        } else if let Some((a, b)) = selection {
+            let length = b - a;
+            match self.edit.stays(&keys) {
+                Some((from, _)) if from <= a => {
+                    "No keyframe between A and B. To delete, move B to a later keyframe (Up)".into()
+                }
+                Some((from, _)) => format!(
+                    "A-B is {length:.2} s. Deleting leaves the striped {:.2} s, because a cut has to end at a keyframe",
+                    b - from
+                )
+                .into(),
+                None => format!("A-B is {length:.2} s").into(),
+            }
+        } else {
+            "".into()
         };
-        let times = format!("{} / {}", clock(time), clock(duration));
 
         let bar = self.bar.clone();
         let edit = self.edit.clone();
         let timeline = canvas(
             move |bounds, _, _| bar.set(bounds),
-            move |bounds, _, window, _| timeline::paint(bounds, &edit, &keys, time, window),
+            move |bounds, _, window, cx| timeline::paint(bounds, &edit, &keys, time, window, cx),
         )
         .size_full();
 
-        let (play, play_tip) = if state.paused {
+        let now = clock(time);
+        let (seconds, thousandths) = now.split_at(now.len() - 4);
+        let counter = div()
+            .flex_none()
+            .self_start()
+            .w_48()
+            .px_3()
+            .py_1p5()
+            .rounded_sm()
+            .bg(rgb(WELL))
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .text_size(px(32.))
+                    .line_height(px(36.))
+                    .child(seconds.to_string())
+                    .child(
+                        div()
+                            .text_size(px(20.))
+                            .text_color(rgb(QUIET))
+                            .child(thousandths.to_string()),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(QUIET))
+                    .child(format!("of {}", clock(duration))),
+            );
+
+        let (play, play_tip) = if state.paused || empty {
             ("play", "Play (Space)")
         } else {
             ("pause", "Pause (Space)")
         };
-        let mut buttons = div()
-            .flex()
-            .flex_wrap()
-            .gap_2()
-            .child(
-                self.button("open", "Open a video (Ctrl+O)", cx, |this, window, cx| {
-                    this.ask_files(false, window, cx)
-                }),
-            )
-            .child(self.jump_button(
+        let transport = [
+            self.jump_button(
                 "jump-back",
                 "Back 30 seconds, hold to keep going (Shift+Left)",
                 -JUMP,
                 cx,
-            ))
-            .child(
-                self.button("key-back", "Previous keyframe (Down)", cx, |this, _, _| {
-                    this.jump_key(false)
-                }),
-            )
-            .child(
-                self.button("frame-back", "Previous frame (Left)", cx, |this, _, _| {
-                    this.player.step(false)
-                }),
-            )
-            .child(self.button(play, play_tip, cx, |this, _, _| this.toggle_pause()))
-            .child(
-                self.button("frame-forward", "Next frame (Right)", cx, |this, _, _| {
-                    this.player.step(true)
-                }),
-            )
-            .child(
-                self.button("key-forward", "Next keyframe (Up)", cx, |this, _, _| {
-                    this.jump_key(true)
-                }),
-            )
-            .child(self.jump_button(
+            ),
+            self.button("key-back", "Previous keyframe (Down)", cx, |this, _, _| {
+                this.jump_key(false)
+            }),
+            self.button("frame-back", "Previous frame (Left)", cx, |this, _, _| {
+                this.player.step(false)
+            }),
+            self.button(play, play_tip, cx, |this, _, _| this.toggle_pause())
+                .w_16(),
+            self.button("frame-forward", "Next frame (Right)", cx, |this, _, _| {
+                this.player.step(true)
+            }),
+            self.button("key-forward", "Next keyframe (Up)", cx, |this, _, _| {
+                this.jump_key(true)
+            }),
+            self.jump_button(
                 "jump-forward",
                 "Forward 30 seconds, hold to keep going (Shift+Right)",
                 JUMP,
                 cx,
-            ))
-            .child(self.button("set-a", "Mark start A (A)", cx, |this, _, cx| {
+            ),
+        ];
+        let marks = [
+            self.button("set-a", "Mark start A (A)", cx, |this, _, cx| {
                 this.mark(true, cx)
-            }))
-            .child(self.button("set-b", "Mark end B (B)", cx, |this, _, cx| {
+            })
+            .when(empty, dim),
+            self.button("set-b", "Mark end B (B)", cx, |this, _, cx| {
                 this.mark(false, cx)
-            }))
-            .child(
-                self.button("delete", "Delete A-B (Delete)", cx, |this, _, cx| {
-                    this.delete(cx)
-                }),
-            )
-            .child(
-                self.button("undo", "Undo delete (Ctrl+Z)", cx, |this, _, cx| {
-                    this.undo(cx)
-                }),
-            );
-        buttons = buttons
-            .child(
-                self.button("add-clip", "Pick A-B as a clip (C)", cx, |this, _, cx| {
-                    this.pick(cx)
-                }),
-            )
-            .child(self.button(
+            })
+            .when(empty, dim),
+            self.button("delete", "Delete A-B (Delete)", cx, |this, _, cx| {
+                this.delete(cx)
+            })
+            .when(selection.is_none(), dim),
+            self.button("undo", "Undo (Ctrl+Z)", cx, |this, _, cx| this.undo(cx))
+                .when(!self.edit.can_undo(), dim),
+        ];
+        let picks = [
+            self.button("add-clip", "Pick A-B as a clip (C)", cx, |this, _, cx| {
+                this.pick(cx)
+            })
+            .when(selection.is_none(), dim),
+            self.button(
                 "export",
                 "Keep only the picked clips, joined (J)",
                 cx,
                 |this, _, cx| this.join_picks(cx),
-            ))
-            .child(self.button(
+            )
+            .when(self.edit.picks.is_empty(), dim),
+        ];
+        let files = [
+            self.button("open", "Open a video (Ctrl+O)", cx, |this, window, cx| {
+                this.ask_files(false, window, cx)
+            }),
+            self.button(
                 "add-files",
                 "Append files to the end (Ctrl+A)",
                 cx,
                 |this, window, cx| this.ask_files(true, window, cx),
-            ));
-        buttons = if progress.is_some() {
-            buttons.child(
-                self.button("cancel", "Cancel saving (Esc)", cx, |this, _, _| {
-                    this.cancel()
-                }),
-            )
+            ),
+        ];
+        let save = if let Some(percent) = progress {
+            let done = div()
+                .absolute()
+                .left_0()
+                .bottom_0()
+                .h_1()
+                .w(relative(percent / 100.))
+                .bg(rgb(FILM));
+            keys_group()
+                .child(
+                    div()
+                        .relative()
+                        .w_64()
+                        .h_9()
+                        .px_3()
+                        .flex()
+                        .items_center()
+                        .rounded_sm()
+                        .bg(rgb(WELL))
+                        .child(format!("Saving {percent:.0}%"))
+                        .child(done),
+                )
+                .child(
+                    self.button("cancel", "Cancel saving (Esc)", cx, |this, _, _| {
+                        this.cancel()
+                    }),
+                )
         } else {
-            buttons
+            keys_group()
                 .child(self.container_choice(cx))
-                .child(self.button(
-                    "save",
-                    "Save the timeline as one file (Ctrl+S)",
-                    cx,
-                    |this, window, cx| this.save(false, window, cx),
-                ))
-                .child(self.button(
-                    "save-ab",
-                    "Save only A-B (Ctrl+Shift+S)",
-                    cx,
-                    |this, window, cx| this.save(true, window, cx),
-                ))
+                .child(
+                    self.key(
+                        "save-ab",
+                        "Save only A-B (Ctrl+Shift+S)",
+                        cx,
+                        |this, window, cx| this.save(true, window, cx),
+                    )
+                    .px_3()
+                    .child("Save A-B")
+                    .when(selection.is_none(), dim),
+                )
+                .child(
+                    self.main_key(
+                        "save",
+                        "Save the timeline as one file (Ctrl+S)",
+                        cx,
+                        |this, window, cx| this.save(false, window, cx),
+                    )
+                    .px_5()
+                    .child("Save")
+                    .when(empty, dim),
+                )
         };
+        let buttons = div()
+            .flex()
+            .flex_wrap()
+            .gap_x_4()
+            .gap_y_2()
+            .child(keys_group().children(transport.map(|key| key.when(empty, dim))))
+            .child(keys_group().children(marks))
+            .child(keys_group().children(picks))
+            .child(keys_group().children(files))
+            .child(save.ml_auto());
 
         div()
             .track_focus(&self.focus)
@@ -1024,7 +1240,8 @@ impl Render for Cutter {
             .flex()
             .flex_col()
             .bg(rgb(0x000000))
-            .text_color(rgb(0xdddddd))
+            .font(theme::font())
+            .text_color(rgb(TEXT))
             .text_sm()
             // Some Wayland desktops, such as GNOME, leave the frame to the program.
             .when(own_frame, |root| root.child(self.title_bar(cx)))
@@ -1038,7 +1255,8 @@ impl Render for Cutter {
                             .flex_1()
                             .min_w_0()
                             .h_full()
-                            .child(self.video(cx)),
+                            .child(self.video(cx))
+                            .children(empty.then(|| self.welcome(cx))),
                     )
                     .children((self.edit.clips.len() > 1).then(|| self.clip_list(cx))),
             )
@@ -1046,12 +1264,12 @@ impl Render for Cutter {
                 self.drop_zone(true, cx)
                     .flex()
                     .flex_col()
-                    .gap_2()
+                    .gap_3()
                     .p_3()
-                    .bg(rgb(0x202020))
+                    .bg(rgb(BENCH))
                     .child(
                         div()
-                            .h_8()
+                            .h(px(timeline::HEIGHT))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
@@ -1060,14 +1278,17 @@ impl Render for Cutter {
                             )
                             .child(timeline),
                     )
-                    .child(buttons)
                     .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .gap_4()
-                            .child(times)
-                            .child(message),
+                        div().flex().gap_4().child(counter).child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(buttons)
+                                .child(div().min_h_5().child(message)),
+                        ),
                     ),
             )
             .children(
@@ -1271,6 +1492,10 @@ fn main() {
     gpui_platform::application()
         .with_assets(icons::Icons)
         .run(move |cx: &mut App| {
+            // Without it the system's font is used.
+            if let Err(e) = cx.text_system().add_fonts(vec![BARLOW.into()]) {
+                eprintln!("{e}");
+            }
             cx.bind_keys([
                 KeyBinding::new("space", TogglePause, None),
                 KeyBinding::new("ctrl-o", Open, None),

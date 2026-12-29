@@ -3,9 +3,15 @@
 
 use std::path::Path;
 
-use gpui::{Bounds, Pixels, Window, fill, point, px, rgb, rgba, size};
+use gpui::{
+    App, Background, Bounds, ContentMask, PathBuilder, Pixels, TextAlign, TextRun, Window, fill,
+    pattern_slash, point, px, rgb, size,
+};
 
-use crate::ffmpeg::{Clip, Part};
+use crate::{
+    ffmpeg::{Clip, Part},
+    theme::*,
+};
 
 /// Times closer than this are the same picture.
 const SAME: f64 = 0.001;
@@ -137,6 +143,13 @@ impl Edit {
         b >= self.duration() - LAST_PICTURE
     }
 
+    /// The end of A-B that deleting would leave, because a cut has to end at a keyframe.
+    pub fn stays(&self, keys: &Keys) -> Option<(f64, f64)> {
+        let (a, b) = self.selection()?;
+        let key = keys.at(b)?.max(a);
+        (!self.to_end(b) && key < b - SAME).then_some((key, b))
+    }
+
     /// A-B, but beginning at a keyframe, and how much earlier than A that is.
     fn marked(&self, keys: &Keys) -> Result<(f64, f64, f64), String> {
         let (a, b) = self.selection().ok_or("Mark A or B first")?;
@@ -153,6 +166,10 @@ impl Edit {
         self.before
             .push((std::mem::replace(&mut self.clips, clips), picks));
         (self.a, self.b) = (None, None);
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.before.is_empty()
     }
 
     pub fn undo(&mut self) -> bool {
@@ -219,47 +236,161 @@ impl Edit {
     }
 }
 
-pub fn paint(bounds: Bounds<Pixels>, edit: &Edit, keys: &Keys, time: f64, window: &mut Window) {
-    window.paint_quad(fill(bounds, rgb(0x3a3a3a)));
-    let duration = edit.duration();
-    if duration <= 0. {
-        return;
+/// Height of the scale above the strip, and of both.
+const SCALE: f32 = 20.;
+pub const HEIGHT: f32 = 70.;
+
+/// Seconds from one number on the scale to the next, so that they don't touch.
+fn scale_step(duration: f64, width: f32) -> f64 {
+    let least = duration * 72. / f64::from(width);
+    let steps = [
+        1., 2., 5., 10., 15., 30., 60., 120., 300., 600., 900., 1800.,
+    ];
+    let step = steps.into_iter().find(|&step| step >= least);
+    step.unwrap_or_else(|| (least / 3600.).ceil() * 3600.)
+}
+
+fn scale_text(seconds: f64) -> String {
+    let s = seconds.round() as u64;
+    match s / 3600 {
+        0 => format!("{}:{:02}", s / 60, s % 60),
+        h => format!("{h}:{:02}:{:02}", s / 60 % 60, s % 60),
     }
+}
+
+/// Draws in pixels from the top left corner of `bounds`.
+struct Pen<'a> {
+    bounds: Bounds<Pixels>,
+    window: &'a mut Window,
+    cx: &'a mut App,
+}
+
+impl Pen<'_> {
+    fn area(&self, from: f32, to: f32, top: f32, bottom: f32) -> Bounds<Pixels> {
+        let at = self.bounds.origin + point(px(from), px(top));
+        Bounds::new(at, size(px((to - from).max(1.)), px(bottom - top)))
+    }
+
+    fn block(&mut self, from: f32, to: f32, top: f32, bottom: f32, color: impl Into<Background>) {
+        let area = self.area(from, to, top, bottom);
+        self.window.paint_quad(fill(area, color));
+    }
+
+    /// Text that is cut off at `to`.
+    fn text(&mut self, text: String, from: f32, to: f32, top: f32, height: f32, color: u32) {
+        let run = TextRun {
+            len: text.len(),
+            font: self.window.text_style().font(),
+            color: rgb(color).into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = (self.window.text_system()).shape_line(text.into(), px(height), &[run], None);
+        let area = self.area(from, to, top, top + height * 1.4);
+        let mask = Some(ContentMask { bounds: area });
+        self.window.with_content_mask(mask, |window| {
+            let _ = line.paint(
+                area.origin,
+                area.size.height,
+                TextAlign::Left,
+                None,
+                window,
+                self.cx,
+            );
+        });
+    }
+}
+
+pub fn paint(
+    bounds: Bounds<Pixels>,
+    edit: &Edit,
+    keys: &Keys,
+    time: f64,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let mut pen = Pen { bounds, window, cx };
     let width = f32::from(bounds.size.width);
+    let duration = edit.duration();
+    if duration <= 0. || width < 1. {
+        return pen.block(0., width, SCALE, HEIGHT, rgb(WELL));
+    }
     let x = |t: f64| (t / duration).clamp(0., 1.) as f32 * width;
-    let mut block = |from: f32, to: f32, top: f32, bottom: f32, color| {
-        let height = bounds.size.height;
-        let at = bounds.origin + point(px(from), height * top);
-        let block = size(px((to - from).max(1.)), height * (bottom - top));
-        window.paint_quad(fill(Bounds::new(at, block), color));
-    };
-    block(0., width, 0., 1., rgb(0x2f6fd0));
+
+    let step = scale_step(duration, width);
+    for i in 0..=(duration / step) as u32 {
+        let time = f64::from(i) * step;
+        let at = x(time);
+        pen.block(at, at + 1., SCALE - 6., SCALE, rgb(QUIET));
+        if at + 48. < width {
+            pen.text(scale_text(time), at + 5., at + 60., 1., 12., QUIET);
+        }
+    }
+
+    pen.block(0., width, SCALE, HEIGHT, rgb(FILM));
+    if let Some((a, b)) = edit.selection() {
+        pen.block(x(a), x(b), SCALE, HEIGHT, rgb(MARK));
+    }
+    if let Some((from, to)) = edit.stays(keys) {
+        pen.block(x(from), x(to), SCALE, HEIGHT, rgb(FILM));
+        pen.block(
+            x(from),
+            x(to),
+            SCALE,
+            HEIGHT,
+            pattern_slash(rgb(MARK), 4., 4.),
+        );
+    }
     // More keyframes than this would only be a solid bar.
     if (keys.times.len() as f32) < width / 4. {
         for &key in &keys.times {
-            block(x(key), x(key) + 1., 0.7, 1., rgb(0xb8d4ff));
+            pen.block(x(key), x(key) + 1., HEIGHT - 9., HEIGHT, rgb(INK));
         }
     }
-    for (start, _) in edit.starts().skip(1) {
-        block(x(start) - 1., x(start) + 1., 0., 1., rgb(0x101010));
-    }
-    for &(from, to) in &edit.picks {
-        block(x(from), x(to), 0., 0.2, rgb(0x34d399));
-    }
-    if let Some((a, b)) = edit.selection() {
-        block(x(a), x(b), 0., 1., rgba(0xffffff50));
-        // The part of the selection that deleting would leave.
-        if !edit.to_end(b)
-            && let Some(key) = keys.at(b)
-            && key < b - SAME
-        {
-            block(x(key.max(a)), x(b), 0., 0.3, rgb(0xf59e0b));
+    for (i, (start, clip)) in edit.starts().enumerate() {
+        let (from, to) = (x(start), x(start + clip.part.end - clip.part.start));
+        if i > 0 {
+            pen.block(from - 1., from + 1., SCALE, HEIGHT, rgb(WELL));
         }
-        for edge in [edit.a, edit.b].into_iter().flatten() {
-            block(x(edge) - 1., x(edge) + 1., 0., 1., rgb(0xfacc15));
+        if to - from > 32. {
+            let name = clip.source.file_name().unwrap_or_default();
+            let name = name.to_string_lossy();
+            let text = if edit.clips.len() > 1 {
+                format!("{}  {name}", i + 1)
+            } else {
+                name.into()
+            };
+            pen.text(text, from + 7., to - 5., SCALE + 3., 13., INK);
         }
     }
-    block(x(time) - 1., x(time) + 1., 0., 1., rgb(0xffffff));
+    for (i, &(from, to)) in edit.picks.iter().enumerate() {
+        let (from, to) = (x(from), x(to));
+        pen.block(from, to, SCALE + 23., SCALE + 38., rgb(PICK));
+        pen.text(format!("{}", i + 1), from + 7., to, SCALE + 22., 12., INK);
+    }
+    // The flags stand outside of the selection, so that they never cover each other.
+    for (letter, edge, left) in [("A", edit.a, true), ("B", edit.b, false)] {
+        let Some(edge) = edge else { continue };
+        let at = x(edge);
+        pen.block(at - 1., at + 1., 0., HEIGHT, rgb(INK));
+        let from = if left { at - 16. } else { at };
+        let from = from.clamp(0., (width - 16.).max(0.));
+        pen.block(from, from + 16., 0., SCALE - 3., rgb(MARK));
+        pen.text(letter.into(), from + 4., from + 16., -0.5, 13., INK);
+    }
+
+    let at = x(time);
+    pen.block(at - 1., at + 1., SCALE - 4., HEIGHT, rgb(NEEDLE));
+    let mut head = PathBuilder::fill();
+    let corner = |x: f32, y: f32| bounds.origin + point(px(at + x), px(SCALE + y));
+    head.move_to(corner(-6., -8.));
+    head.line_to(corner(6., -8.));
+    head.line_to(corner(0., 2.));
+    head.close();
+    if let Ok(head) = head.build() {
+        pen.window.paint_path(head, rgb(NEEDLE));
+    }
 }
 
 #[cfg(test)]
@@ -360,6 +491,37 @@ mod tests {
             }
         });
         assert_eq!((k.times, k.complete), (vec![0., 2.], false));
+    }
+
+    #[test]
+    fn shows_what_deleting_would_leave() {
+        let mut e = edit();
+        assert_eq!(e.stays(&keys()), None);
+        (e.a, e.b) = (Some(1.), Some(5.));
+        assert_eq!(e.stays(&keys()), Some((4., 5.)));
+        assert_eq!(e.clone().delete(&keys()), Ok((1., 1.)));
+        // Nothing can be deleted here.
+        e.a = Some(4.5);
+        assert_eq!(e.stays(&keys()), Some((4.5, 5.)));
+        e.b = Some(6.);
+        assert_eq!(e.stays(&keys()), None);
+        e.b = None;
+        assert_eq!(e.stays(&keys()), None, "goes to the end");
+    }
+
+    #[test]
+    fn numbers_on_the_scale_have_room() {
+        assert_eq!(scale_step(40., 1256.), 5.);
+        for duration in [0.5, 7., 90., 5400., 40_000., 400_000.] {
+            for width in [200., 1256., 2560.] {
+                let step = scale_step(duration, width);
+                assert!(step / duration * f64::from(width) >= 71.9);
+            }
+        }
+        assert_eq!(
+            (scale_text(65.), scale_text(3723.)),
+            ("1:05".into(), "1:02:03".into())
+        );
     }
 
     #[test]

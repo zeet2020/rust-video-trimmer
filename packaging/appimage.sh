@@ -57,7 +57,7 @@ exec "$LC_LOADER" --library-path "$LC_LIBRARIES" "$here/bin/app.bin" "$@"
 EOF
 chmod +x "$dir"/AppRun "$dir"/bin/*
 
-cp packaging/rust-video-trimmer.{desktop,svg} LICENSE "$dir/"
+cp packaging/rust-video-trimmer.{desktop,svg} LICENSE assets/Barlow-OFL.txt "$dir/"
 ln -s rust-video-trimmer.svg "$dir/.DirIcon"
 
 [ -s $runtime ] || curl -fL --retry 2 -o $runtime \
